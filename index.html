@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>聚类协议 · CLUSTER PROTOCOL</title>
+<style>
+/* ============ 科幻未来风 · 青品红霓虹 ============ */
+:root {
+    --bg: #04060f;
+    --cyan: #00f0ff;
+    --pink: #ff2e7e;
+    --green: #3dffa0;
+    --red: #ff4d5e;
+    --text: #d8f6ff;
+    --dim: #5f7d95;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body {
+    background: var(--bg); color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    overflow-x: hidden; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+}
+/* 网格 + 扫描线背景 */
+body::before {
+    content: ''; position: fixed; inset: 0; pointer-events: none;
+    background-image: linear-gradient(rgba(0,240,255,0.05) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(0,240,255,0.05) 1px, transparent 1px);
+    background-size: 44px 44px;
+}
+body::after {
+    content: ''; position: fixed; left: 0; right: 0; height: 120px; top: -120px;
+    background: linear-gradient(180deg, transparent, rgba(0,240,255,0.06), transparent);
+    animation: scan 6s linear infinite; pointer-events: none;
+}
+@keyframes scan { to { top: 110%; } }
+
+.panel {
+    width: 100%; max-width: 560px; position: relative;
+    background: rgba(8, 14, 28, 0.92);
+    border: 1px solid rgba(0,240,255,0.35); border-radius: 14px;
+    padding: 34px 28px 30px;
+    box-shadow: 0 0 40px rgba(0,240,255,0.12), inset 0 0 60px rgba(0,240,255,0.03);
+}
+/* 四角 HUD 装饰 */
+.panel::before, .panel::after,
+.corner::before, .corner::after {
+    content: ''; position: absolute; width: 22px; height: 22px;
+    border: 2px solid var(--cyan);
+}
+.panel::before { top: -2px; left: -2px; border-right: none; border-bottom: none; }
+.panel::after { top: -2px; right: -2px; border-left: none; border-bottom: none; }
+.corner::before { bottom: -2px; left: -2px; border-right: none; border-top: none; }
+.corner::after { bottom: -2px; right: -2px; border-left: none; border-top: none; }
+
+.sys { font-family: Consolas, monospace; font-size: 12px; letter-spacing: 3px; color: var(--dim); }
+h1 {
+    font-size: 34px; letter-spacing: 4px; margin: 14px 0 6px;
+    color: #fff; text-shadow: 0 0 18px var(--cyan), 0 0 40px rgba(0,240,255,0.5);
+}
+h1 .pk { color: var(--pink); text-shadow: 0 0 18px var(--pink); }
+.sub { color: var(--dim); font-size: 15px; line-height: 1.7; margin-bottom: 26px; }
+
+.btn {
+    display: block; width: 100%; padding: 16px; margin-top: 14px;
+    background: rgba(0,240,255,0.08); color: var(--cyan);
+    border: 1px solid var(--cyan); border-radius: 8px;
+    font-size: 18px; letter-spacing: 4px; font-weight: 700; cursor: pointer;
+    font-family: inherit; transition: all .15s;
+    box-shadow: 0 0 16px rgba(0,240,255,0.15);
+}
+.btn:active { transform: scale(0.97); background: rgba(0,240,255,0.2); }
+
+/* 进度 */
+.hud-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+.hud-top .q-no { font-family: Consolas, monospace; font-size: 14px; color: var(--cyan); letter-spacing: 2px; }
+.hud-top .score { font-family: Consolas, monospace; font-size: 14px; color: var(--pink); }
+.bar { height: 5px; background: rgba(0,240,255,0.12); border-radius: 3px; overflow: hidden; margin-bottom: 24px; }
+.bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--pink)); box-shadow: 0 0 10px var(--cyan); transition: width .4s; }
+
+.q-text { font-size: 21px; line-height: 1.55; font-weight: 700; margin-bottom: 20px; min-height: 66px; }
+
+.opt {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    padding: 15px 16px; margin-bottom: 12px; text-align: left;
+    background: rgba(0,240,255,0.05); border: 1px solid rgba(0,240,255,0.25);
+    border-radius: 8px; color: var(--text); font-size: 16px; line-height: 1.5;
+    cursor: pointer; font-family: inherit; transition: all .15s;
+}
+.opt .key {
+    flex: none; width: 30px; height: 30px; border: 1px solid var(--cyan);
+    border-radius: 6px; display: flex; align-items: center; justify-content: center;
+    font-family: Consolas, monospace; font-size: 15px; color: var(--cyan);
+}
+.opt:not(:disabled):active { background: rgba(0,240,255,0.18); }
+.opt:disabled { cursor: default; opacity: 0.55; }
+.opt.right { border-color: var(--green); background: rgba(61,255,160,0.12); opacity: 1; box-shadow: 0 0 18px rgba(61,255,160,0.3); }
+.opt.right .key { border-color: var(--green); color: var(--green); }
+.opt.wrong { border-color: var(--red); background: rgba(255,77,94,0.12); opacity: 1; animation: shake .35s; }
+.opt.wrong .key { border-color: var(--red); color: var(--red); }
+@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+
+.verdict { font-family: Consolas, monospace; font-size: 15px; letter-spacing: 2px; margin: 4px 0 8px; min-height: 22px; }
+.verdict.ok { color: var(--green); text-shadow: 0 0 12px rgba(61,255,160,0.6); }
+.verdict.no { color: var(--red); text-shadow: 0 0 12px rgba(255,77,94,0.6); }
+.explain {
+    font-size: 14px; color: var(--dim); line-height: 1.7;
+    border-left: 3px solid var(--cyan); padding: 8px 12px;
+    background: rgba(0,240,255,0.05); border-radius: 0 8px 8px 0;
+    display: none; margin-bottom: 6px;
+}
+.explain.show { display: block; }
+
+/* 结算 */
+.rank-icon { font-size: 64px; text-align: center; margin: 10px 0 4px; animation: pop .5s cubic-bezier(.2,1.6,.4,1); }
+@keyframes pop { from { transform: scale(0); } }
+.rank-name { text-align: center; font-size: 30px; font-weight: 900; letter-spacing: 3px; color: #fff; text-shadow: 0 0 20px var(--pink); }
+.rank-en { text-align: center; font-family: Consolas, monospace; font-size: 13px; letter-spacing: 5px; color: var(--pink); margin: 6px 0 14px; }
+.rank-desc { text-align: center; color: var(--dim); font-size: 15px; line-height: 1.7; margin-bottom: 8px; }
+.final-score { text-align: center; font-family: Consolas, monospace; font-size: 52px; color: var(--cyan); text-shadow: 0 0 24px var(--cyan); margin: 6px 0 2px; }
+.final-score small { font-size: 22px; color: var(--dim); }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="panel">
+    <div class="corner"></div>
+
+    <!-- 开始屏 -->
+    <div id="scrStart">
+        <div class="sys">SYSTEM // ML-DEFENSE · 2026</div>
+        <h1>聚类<span class="pk">协议</span></h1>
+        <div class="sys" style="margin-bottom:14px;">CLUSTER PROTOCOL v1.0</div>
+        <p class="sub">5 道选择题 · 测测你刚才听懂了多少<br>K-means 与 DBSCAN · 瓜田任务等你验收</p>
+        <button class="btn" onclick="start()">▶ 接入测试</button>
+    </div>
+
+    <!-- 答题屏 -->
+    <div id="scrQuiz" class="hidden">
+        <div class="hud-top">
+            <span class="q-no" id="qNo">Q 1 / 5</span>
+            <span class="score" id="qScore">SCORE 0</span>
+        </div>
+        <div class="bar"><i id="barFill"></i></div>
+        <div class="q-text" id="qText"></div>
+        <div id="opts"></div>
+        <div class="verdict" id="verdict"></div>
+        <div class="explain" id="explain"></div>
+        <button class="btn hidden" id="nextBtn" onclick="next()">下一题 →</button>
+    </div>
+
+    <!-- 结算屏 -->
+    <div id="scrEnd" class="hidden">
+        <div class="sys" style="text-align:center;">MISSION COMPLETE</div>
+        <div class="final-score"><span id="fScore">0</span><small> / 5</small></div>
+        <div class="rank-icon" id="rIcon"></div>
+        <div class="rank-name" id="rName"></div>
+        <div class="rank-en" id="rEn"></div>
+        <p class="rank-desc" id="rDesc"></p>
+        <button class="btn" onclick="restart()">↻ 再来一次</button>
+    </div>
+</div>
+
+<script>
+var QUIZ = [
+    { q: "聚类和分类最大的区别是？",
+      opts: ["聚类没有标准答案，只看数据“像不像”", "聚类算得更快", "聚类只能分成两堆", "两者没区别"], a: 0,
+      ex: "分类有老师提前给答案（标签），聚类是闭卷——不给答案，只看谁和谁像。" },
+    { q: "算法判断两个瓜“像不像”，比的是什么？",
+      opts: ["瓜皮颜色深浅", "属性的数值距离：差多少就是不像多少", "瓜的个头大小", "随机抽签决定"], a: 1,
+      ex: "含糖率差多少、密度差多少，合起来算总差距 = 距离，本质就是勾股定理。" },
+    { q: "K-means 为什么几轮之后一定会停下来？",
+      opts: ["程序员给它定了闹钟", "队伍越收越紧、绝不反弹，紧到头就停", "班长站累了就停了", "不一定停，可能死循环"], a: 1,
+      ex: "每一轮 SSE（全队松散程度）只降不升，又不可能小于 0——单调不增必有尽头。" },
+    { q: "DBSCAN 里的 ε 和 MinPts，相当于疫情流调里的什么？",
+      opts: ["“多近算密接” / “几个人才配当传播源头”", "瓜的甜度 / 瓜的重量", "分几堆 / 分几层", "学号 / 姓名"], a: 0,
+      ex: "ε 是邻域半径（多近算密接），MinPts 是当核心对象的资格线（人不够数不配当源头）。" },
+    { q: "西瓜实验里 K-means 满分、DBSCAN 却“翻车”，说明什么？",
+      opts: ["DBSCAN 是个烂算法", "数据太少没法做聚类", "没有万能算法——先看数据长什么样，再选算法", "K-means 永远是最好的"], a: 2,
+      ex: "30 个瓜又稀疏、正好是三团球形——K-means 的假设全中，DBSCAN 的密度前提不成立。换数据结论可能反转。" }
+];
+
+var RANKS = [
+    { min: 5, icon: "👑", name: "聚类主宰", en: "CLUSTER MASTER", desc: "满分通关！距离、收敛、密度、评估全看穿——全场数据都逃不过你的眼睛。" },
+    { min: 4, icon: "🛰️", name: "密度猎手", en: "DENSITY HUNTER", desc: "只差一步满级！核心逻辑已经拿下，回头把错题那一页再瞄一眼就圆满。" },
+    { min: 3, icon: "🎖️", name: "分队队长", en: "SQUAD LEADER", desc: "核心概念已解锁！主干听懂了大半，细节再巩固一下就能带队。" },
+    { min: 2, icon: "🍉", name: "见习瓜农", en: "MELON TRAINEE", desc: "摸到门道了！瓜田还需要你再巡一遍——记住：像不像看距离，分几堆看算法。" },
+    { min: 0, icon: "👻", name: "游离噪声点", en: "NOISE POINT", desc: "还没连上任何一簇……别慌，找位核心对象（听懂的同学）带你密度可达一次就归队！" }
+];
+
+var idx = 0, score = 0;
+
+function show(id) {
+    ["scrStart", "scrQuiz", "scrEnd"].forEach(function (s) {
+        document.getElementById(s).classList.toggle("hidden", s !== id);
+    });
+}
+function start() { idx = 0; score = 0; show("scrQuiz"); render(); }
+function restart() { start(); }
+
+function render() {
+    var item = QUIZ[idx];
+    document.getElementById("qNo").textContent = "Q " + (idx + 1) + " / " + QUIZ.length;
+    document.getElementById("qScore").textContent = "SCORE " + score;
+    document.getElementById("barFill").style.width = (idx / QUIZ.length * 100) + "%";
+    document.getElementById("qText").textContent = item.q;
+    document.getElementById("verdict").textContent = "";
+    document.getElementById("verdict").className = "verdict";
+    document.getElementById("explain").className = "explain";
+    document.getElementById("nextBtn").classList.add("hidden");
+    var box = document.getElementById("opts");
+    box.innerHTML = "";
+    item.opts.forEach(function (text, i) {
+        var b = document.createElement("button");
+        b.className = "opt";
+        b.innerHTML = '<span class="key">' + "ABCD"[i] + "</span><span>" + text + "</span>";
+        b.onclick = function () { pick(i, b); };
+        box.appendChild(b);
+    });
+}
+
+function pick(i, btn) {
+    var item = QUIZ[idx];
+    var opts = document.querySelectorAll(".opt");
+    opts.forEach(function (o) { o.disabled = true; });
+    var ok = (i === item.a);
+    if (ok) { score++; btn.classList.add("right"); }
+    else { btn.classList.add("wrong"); opts[item.a].classList.add("right"); }
+    var v = document.getElementById("verdict");
+    v.textContent = ok ? "✓ CORRECT · 命中" : "✗ MISS · 正确答案是 " + "ABCD"[item.a];
+    v.className = "verdict " + (ok ? "ok" : "no");
+    var ex = document.getElementById("explain");
+    ex.textContent = "💡 " + item.ex;
+    ex.className = "explain show";
+    document.getElementById("qScore").textContent = "SCORE " + score;
+    document.getElementById("nextBtn").textContent = (idx === QUIZ.length - 1) ? "查看称号 →" : "下一题 →";
+    document.getElementById("nextBtn").classList.remove("hidden");
+}
+
+function next() {
+    idx++;
+    if (idx < QUIZ.length) { render(); return; }
+    document.getElementById("barFill").style.width = "100%";
+    document.getElementById("fScore").textContent = score;
+    var r = RANKS.find(function (r) { return score >= r.min; });
+    document.getElementById("rIcon").textContent = r.icon;
+    document.getElementById("rName").textContent = r.name;
+    document.getElementById("rEn").textContent = r.en;
+    document.getElementById("rDesc").textContent = r.desc;
+    show("scrEnd");
+}
+</script>
+</body>
+</html>
