@@ -124,64 +124,68 @@ col_l, col_r = st.columns([3, 2])
 if algo == 'K-means':
     model = KMeans(n_clusters=k, init=init, n_init=n_init,
                    random_state=int(seed)).fit(X, record=replay)
-    if replay and model.history_:               # 逐步回放：滑块选择迭代轮次
-        step = st.slider('迭代轮次', 1, len(model.history_), len(model.history_))
-        snap = model.history_[step - 1]
-        with col_l:
-            st.pyplot(draw(X, snap['labels'], snap['centers'],
+    replaying = replay and len(model.history_) > 0
+    with col_l:                                 # 滑块与图表同栏，拖动时指标同步刷新
+        if replaying:                           # 逐步回放：滑块选择迭代轮次
+            step = st.slider('迭代轮次', 1, len(model.history_), len(model.history_))
+            snap = model.history_[step - 1]
+            cur_labels, cur_centers = snap['labels'], snap['centers']
+            st.pyplot(draw(X, cur_labels, cur_centers,
                            f'K-means 第 {step}/{len(model.history_)} 轮', ax_labels))
-    else:
-        with col_l:
+        else:
+            cur_labels = model.labels_
             st.pyplot(draw(X, model.labels_, model.cluster_centers_,
                            f'K-means 最终结果（SSE={model.inertia_:.4f}，'
                            f'迭代 {model.n_iter_} 轮）', ax_labels))
     with col_r:
         st.subheader('聚类质量指标')
-        show_metrics(y, model.labels_, X)
+        show_metrics(y, cur_labels, X)
         st.subheader('簇内样本明细')
-        df = pd.DataFrame({'样本编号': ids, '簇': model.labels_ + 1})
+        df = pd.DataFrame({'样本编号': ids, '簇': cur_labels + 1})
         st.dataframe(df.groupby('簇')['样本编号'].apply(list).reset_index(),
                      width='stretch', hide_index=True)
 
 else:  # DBSCAN
     model = DBSCAN(eps=eps, min_samples=min_pts).fit(X, record=replay)
-    if replay and model.history_:               # 逐步回放：滑块选择扩张步数
-        step = st.slider('扩张步数', 1, len(model.history_), len(model.history_))
-        snap = model.history_[step - 1]
-        fig, ax = plt.subplots(figsize=(6.2, 4.6))
-        show = X[:, :2]
-        for c in np.unique(snap['labels']):
-            mask = snap['labels'] == c
-            if c == -1:
-                ax.scatter(show[mask, 0], show[mask, 1], c='lightgray', s=45)
-            else:
-                ax.scatter(show[mask, 0], show[mask, 1],
-                           color=PALETTE[c % len(PALETTE)], s=55, label=f'簇 {c + 1}')
-        if snap['frontier']:                    # 红圈标出当前种子队列（扩张前沿）
-            fr = show[list(snap['frontier'])]
-            ax.scatter(fr[:, 0], fr[:, 1], facecolors='none', edgecolors='red',
-                       s=180, linewidths=1.8, label='扩张前沿')
-        seed_pt = show[snap['seed']]            # 金星标出当前处理的种子
-        ax.scatter(*seed_pt, marker='*', s=380, c='gold',
-                   edgecolors='black', label='当前种子', zorder=6)
-        ax.set_xlabel(ax_labels[0]); ax.set_ylabel(ax_labels[1])
-        ax.set_title(f'DBSCAN 扩张第 {step}/{len(model.history_)} 步')
-        ax.legend(fontsize=8); ax.grid(alpha=0.3, linestyle='--')
-        fig.tight_layout()
-        with col_l:
+    replaying = replay and len(model.history_) > 0
+    with col_l:                                 # 滑块与图表同栏，拖动时指标同步刷新
+        if replaying:                           # 逐步回放：滑块选择扩张步数
+            step = st.slider('扩张步数', 1, len(model.history_), len(model.history_))
+            snap = model.history_[step - 1]
+            cur_labels = snap['labels']
+            fig, ax = plt.subplots(figsize=(6.2, 4.6))
+            show = X[:, :2]
+            for c in np.unique(cur_labels):
+                mask = cur_labels == c
+                if c == -1:
+                    ax.scatter(show[mask, 0], show[mask, 1], c='lightgray', s=45)
+                else:
+                    ax.scatter(show[mask, 0], show[mask, 1],
+                               color=PALETTE[c % len(PALETTE)], s=55, label=f'簇 {c + 1}')
+            if snap['frontier']:                # 红圈标出当前种子队列（扩张前沿）
+                fr = show[list(snap['frontier'])]
+                ax.scatter(fr[:, 0], fr[:, 1], facecolors='none', edgecolors='red',
+                           s=180, linewidths=1.8, label='扩张前沿')
+            seed_pt = show[snap['seed']]        # 金星标出当前处理的种子
+            ax.scatter(*seed_pt, marker='*', s=380, c='gold',
+                       edgecolors='black', label='当前种子', zorder=6)
+            ax.set_xlabel(ax_labels[0]); ax.set_ylabel(ax_labels[1])
+            ax.set_title(f'DBSCAN 扩张第 {step}/{len(model.history_)} 步')
+            ax.legend(fontsize=8); ax.grid(alpha=0.3, linestyle='--')
+            fig.tight_layout()
             st.pyplot(fig)
-    else:
-        with col_l:
+        else:
+            cur_labels = model.labels_
             st.pyplot(draw(X, model.labels_, None,
                            f'DBSCAN 结果（簇数={model.n_clusters_}，'
                            f'噪声={int((model.labels_ == -1).sum())}）', ax_labels))
     with col_r:
         st.subheader('聚类质量指标')
-        show_metrics(y, model.labels_, X)
+        show_metrics(y, cur_labels, X)
         st.metric('核心对象数', len(model.core_sample_indices_))
         st.subheader('簇内样本明细')
         df = pd.DataFrame({'样本编号': ids,
-                           '簇': ['噪声' if c == -1 else f'簇 {c + 1}' for c in model.labels_]})
+                           '簇': ['噪声' if c == -1 else f'簇 {c + 1}' for c in cur_labels]})
         st.dataframe(df.groupby('簇')['样本编号'].apply(list).reset_index(),
                      width='stretch', hide_index=True)
 
