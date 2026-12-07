@@ -75,15 +75,18 @@ def show_metrics(true_y, pred, X):
         st.caption('数据无标签，以下指标以 k-means++ 最优划分（SSE 最小）为参照')
         true_y = ref
     m = evaluate(np.asarray(true_y), np.asarray(pred), X)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric('P（对齐）', f"{m['P_aligned']:.3f}")
-    c2.metric('R（对齐）', f"{m['R_aligned']:.3f}")
-    c3.metric('F1（对齐）', f"{m['F1_aligned']:.3f}")
-    c4.metric('轮廓系数', f"{m['silhouette']:.3f}")
-    c5, c6, c7, _ = st.columns(4)
-    c5.metric('P（样本对）', f"{m['P_pair']:.3f}")
-    c6.metric('R（样本对）', f"{m['R_pair']:.3f}")
-    c7.metric('F1（样本对）', f"{m['F1_pair']:.3f}")
+    fmt = lambda v: '—' if (isinstance(v, float) and np.isnan(v)) else f"{v:.3f}"  # 单簇时轮廓无定义，显示占位符
+    c1, c2 = st.columns(2)                      # 右栏较窄，2 列布局保证指标名完整显示
+    c1.metric('P（对齐）', fmt(m['P_aligned']))
+    c2.metric('R（对齐）', fmt(m['R_aligned']))
+    c3, c4 = st.columns(2)
+    c3.metric('F1（对齐）', fmt(m['F1_aligned']))
+    c4.metric('轮廓系数', fmt(m['silhouette']))
+    c5, c6 = st.columns(2)
+    c5.metric('P（样本对）', fmt(m['P_pair']))
+    c6.metric('R（样本对）', fmt(m['R_pair']))
+    c7, _ = st.columns(2)
+    c7.metric('F1（样本对）', fmt(m['F1_pair']))
     return m
 
 
