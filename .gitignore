@@ -1,0 +1,5 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+figures/debug_*.png
+sample_uploads/临时_*.csv

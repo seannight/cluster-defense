@@ -53,18 +53,16 @@ def pairwise_prf(true_labels, pred_labels):
     该指标与簇编号如何对应无关，是聚类与真实划分一致性的严格度量。"""
     true_labels = np.asarray(true_labels)             # 类型统一
     pred_labels = np.asarray(pred_labels)             # 类型统一
-    tp = fp = fn = 0                                  # 三类样本对计数器
-    for i, j in combinations(range(len(true_labels)), 2):  # 枚举所有无序样本对
-        same_true = true_labels[i] == true_labels[j]  # 真实是否同类
-        same_pred = pred_labels[i] == pred_labels[j]  # 预测是否同簇
-        if same_true and same_pred:                   # 同类且同簇
-            tp += 1
-        elif not same_true and same_pred:             # 异类却同簇：误并
-            fp += 1
-        elif same_true and not same_pred:             # 同类却异簇：误拆
-            fn += 1
-    p = tp / (tp + fp) if (tp + fp) else 0.0          # 查准率：预测同簇的对中真实同类的比例
-    r = tp / (tp + fn) if (tp + fn) else 0.0          # 查全率：真实同类的对中被找回的比例
+    if len(true_labels) < 2 or len(pred_labels) < 2:  # 空数组或单样本时无样本对
+        return 0.0, 0.0, 0.0
+    table, _, _ = _contingency(true_labels, pred_labels)  # 复用列联表（行=真实类别，列=预测簇）
+    table_f = table.astype(float)                     # 转浮点避免大样本组合数整数溢出
+    comb2 = lambda c: c * (c - 1) / 2                 # 组合数公式 C(c, 2)
+    tp = comb2(table_f).sum()                         # 同类同簇对数：各单元格内两两配对之和
+    sum_pred = comb2(table_f.sum(axis=0)).sum()       # 预测同簇对数（TP + FP）：各预测簇列计数
+    sum_true = comb2(table_f.sum(axis=1)).sum()       # 真实同类对数（TP + FN）：各真实类别行计数
+    p = tp / sum_pred if sum_pred > 0 else 0.0        # 查准率：预测同簇的对中真实同类的比例
+    r = tp / sum_true if sum_true > 0 else 0.0        # 查全率：真实同类的对中被找回的比例
     f1 = 2 * p * r / (p + r) if (p + r) else 0.0      # F1 调和平均
     return float(p), float(r), float(f1)
 
