@@ -98,6 +98,67 @@ def test_extract_csv_utf8_bom_and_gbk(tmp_path):
     assert tables_gbk[0]['类别'].tolist() == ['甲', '乙']
 
 
+def test_extract_csv_utf16_and_bomless_utf16(tmp_path):
+    """兼容 Excel / PowerShell 导出的 UTF-16LE/BE（带 BOM）以及无 BOM 的 UTF-16LE。"""
+    text = '编号,密度,类别\n1,0.12,好瓜\n2,0.45,坏瓜\n'
+    for name, raw in [
+        ('utf16le.csv', text.encode('utf-16')),                  # 带 FF FE BOM
+        ('utf16be.csv', text.encode('utf-16-be')),               # 无 BOM 大端
+        ('utf16_nobom.csv', text.encode('utf-16-le')),           # 无 BOM 小端
+    ]:
+        tables = extract_tables(raw, name)
+        assert len(tables) == 1
+        assert list(tables[0].columns) == ['编号', '密度', '类别']
+        assert tables[0]['类别'].tolist() == ['好瓜', '坏瓜']
+
+
+def test_extract_csv_big5_gb18030_and_cp1252(tmp_path):
+    """兼容繁体 Big5、含生僻四字节字的 GB18030、西欧 Windows-1252 编码。"""
+    big5 = extract_tables('編號,密度,類別\n1,0.12,好瓜\n2,0.45,壞瓜\n'.encode('big5'), 'big5.csv')[0]
+    assert list(big5.columns) == ['編號', '密度', '類別']
+    assert big5['類別'].tolist() == ['好瓜', '壞瓜']
+
+    gb4 = extract_tables('编号,密度,类别\n1,0.12,𠮷好瓜\n2,0.45,坏瓜\n'.encode('gb18030'), 'gb4.csv')[0]
+    assert gb4['类别'].tolist() == ['𠮷好瓜', '坏瓜']
+
+    western = extract_tables('id,score,label\n1,0.12,café\n2,0.45,naïve\n'.encode('cp1252'), 'western.csv')[0]
+    assert western['label'].tolist() == ['café', 'naïve']
+
+
+def test_extract_csv_custom_delimiters_and_bad_byte_fallback(tmp_path):
+    """自动识别分号、Tab、竖线分隔符；UTF-8 末尾截断个别坏字节时容错替换而不是乱码或报错。"""
+    text = '编号,密度,类别\n1,0.12,好瓜\n2,0.45,坏瓜\n'
+    for sep in (';', '\t', '|'):
+        tables = extract_tables(text.replace(',', sep).encode('utf-8'), f'sep_{ord(sep)}.csv')
+        assert tables[0].shape == (2, 3)
+        assert tables[0]['类别'].tolist() == ['好瓜', '坏瓜']
+
+    truncated = text.encode('utf-8')[:-2] + b'\xe5\xa5'           # 末尾截断的 UTF-8 三字节序列
+    tables = extract_tables(truncated, 'truncated.csv')
+    assert tables[0].shape[0] >= 1
+    assert '好瓜' in tables[0].to_string()
+
+
+def test_extract_mislabeled_xlsx_and_html_csv(tmp_path):
+    """改名为 .csv 的 Excel 文件与网页导出的 HTML 表格 CSV 均能正确识别。"""
+    xlsx_bytes = _make_xlsx_bytes(tmp_path)
+    tables = extract_tables(xlsx_bytes, 'renamed.csv')
+    assert len(tables) == 2
+
+    html = ('<html><body><table><tr><th>编号</th><th>密度</th></tr>'
+            '<tr><td>1</td><td>0.12</td></tr><tr><td>2</td><td>0.45</td></tr></table></body></html>')
+    html_tables = extract_tables(html.encode('utf-8'), 'export.csv')
+    assert len(html_tables) == 1
+    assert html_tables[0]['密度'].tolist() == [0.12, 0.45]
+
+
+def test_parse_csv_and_excel_row_cap(tmp_path):
+    """解析阶段即限制最大读取行数（MAX_ROWS + 1），避免超大文件撑爆内存。"""
+    big_csv = ('a,b\n' + ''.join(f'{i},{i + 1}\n' for i in range(MAX_ROWS + 500))).encode('utf-8')
+    tables = extract_tables(big_csv, 'big.csv')
+    assert len(tables[0]) == MAX_ROWS + 1
+
+
 def test_extract_docx_table(tmp_path):
     """Word 表格解析：首行作表头，清除单元格内部换行与首尾空白，跳过无表格段落。"""
     doc = docx.Document()

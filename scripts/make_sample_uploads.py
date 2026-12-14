@@ -72,6 +72,18 @@ def make_text_only_pdf(path: Path) -> None:
     print(f'已生成异常测试 PDF: {path.name}')
 
 
+def make_csv_variants(df: pd.DataFrame) -> None:
+    """生成 UTF-16LE、Big5（繁体表头）与分号分隔 UTF-8 BOM 三种 CSV 样例，验证自动编码/分隔符识别。"""
+    wm_str = df.astype(object)                              # 保持原始文本输出，避免浮点格式变化
+    (OUT_DIR / '西瓜数据集4.0_UTF16.csv').write_bytes(wm_str.to_csv(index=False).encode('utf-16'))
+    print('已生成 CSV: 西瓜数据集4.0_UTF16.csv')
+    big5_df = wm_str.rename(columns={'编号': '編號'})        # 简体“编”在 Big5 中无对应码位，转为繁体
+    (OUT_DIR / '西瓜数据集4.0_Big5.csv').write_bytes(big5_df.to_csv(index=False).encode('big5'))
+    print('已生成 CSV: 西瓜数据集4.0_Big5.csv')
+    (OUT_DIR / '西瓜数据集4.0_分号分隔.csv').write_bytes(wm_str.to_csv(index=False, sep=';').encode('utf-8-sig'))
+    print('已生成 CSV: 西瓜数据集4.0_分号分隔.csv')
+
+
 def main() -> None:
     """读取项目内置数据并生成全部演示文件。"""
     wm = pd.read_csv(ROOT / 'data' / 'watermelon_4.0.csv')
@@ -89,6 +101,7 @@ def main() -> None:
     bad['硬度等级'] = ['软', '中', '硬'] * (len(bad) // 3) + ['软'] * (len(bad) % 3)
     make_excel(bad, OUT_DIR / '异常_含非数值列.xlsx', '异常数据')
     make_text_only_pdf(OUT_DIR / '异常_纯文字.pdf')
+    make_csv_variants(wm)
 
 
 if __name__ == '__main__':

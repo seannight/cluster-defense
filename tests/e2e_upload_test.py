@@ -208,7 +208,17 @@ def main() -> None:
         page.screenshot(path=str(FIGURES / 'shot_upload_09_error_non_numeric_col.png'), full_page=True)
         print('[PASS] 场景11 手动勾选非数值列触发中文警告，无 Traceback')
 
-        # ---------- 场景 12：小样本 CSV 的 k 上限自动收敛 ----------
+        # ---------- 场景 12：多编码与分隔符 CSV（UTF-16LE / Big5 / 分号分隔） ----------
+        for csv_name in ['西瓜数据集4.0_UTF16.csv', '西瓜数据集4.0_Big5.csv', '西瓜数据集4.0_分号分隔.csv']:
+            upload_file(page, csv_name)
+            assert_no_crash(page, f'上传 {csv_name}')
+            assert '当前数据表共 30 行 × 3 列' in page.inner_text('main'), f'{csv_name} 预览行列数不符'
+            m = metric_values(page)
+            assert m.get('P（对齐）') == '1.000', f'{csv_name} K-means 指标异常: {m}'
+            page.screenshot(path=str(FIGURES / f'shot_upload_csv_{csv_name}.png'), full_page=True)
+            print(f'[PASS] 场景12 {csv_name} 自动识别编码与分隔符: P={m.get("P（对齐）")}')
+
+        # ---------- 场景 13：小样本 CSV 的 k 上限自动收敛 ----------
         upload_file(page, '临时_小样本.csv')
         assert_no_crash(page, '4行 CSV 上传')
         assert '当前数据表共 4 行' in page.inner_text('main'), '小样本 CSV 预览行数不符'
@@ -216,10 +226,10 @@ def main() -> None:
         aria_max = k_slider.get_attribute('max')
         assert aria_max == '4', f'4 行样本时 k 上限应收敛为 4，实际为 {aria_max}'
         page.screenshot(path=str(FIGURES / 'shot_upload_10_small_csv_k_guard.png'), full_page=True)
-        print('[PASS] 场景12 小样本 CSV k 上限自动收敛为样本数，无 Traceback')
+        print('[PASS] 场景13 小样本 CSV k 上限自动收敛为样本数，无 Traceback')
 
         browser.close()
-    print('\n全部 12 组浏览器端到端场景验证通过！截图已保存至 figures/shot_upload_*.png')
+    print('\n全部 13 组浏览器端到端场景验证通过！截图已保存至 figures/shot_upload_*.png')
 
 
 if __name__ == '__main__':

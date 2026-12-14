@@ -25,7 +25,7 @@ from kmeans import KMeans                       # noqa: E402  从零实现的 K-
 from dbscan import DBSCAN                       # noqa: E402  从零实现的 DBSCAN
 from metrics import evaluate, silhouette        # noqa: E402  P/R/F1 与轮廓系数
 from file_parser import (                       # noqa: E402  多格式文件解析与数据集构建
-    SUPPORTED_EXTS, MAX_ROWS, extract_tables, build_dataset,
+    SUPPORTED_EXTS, MAX_ROWS, MAX_FILE_BYTES, extract_tables, build_dataset,
 )
 
 # 中文显示字体：本地 Windows 用 SimHei，云端 Linux 用 Noto Sans CJK SC
@@ -176,7 +176,8 @@ if data_source == '上传文件':
     if uploaded is None:                        # 未上传文件时，在主区域给出使用说明并停止
         st.info(
             '### 📄 上传文件聚类使用说明\n'
-            f'- **支持格式**：{", ".join(sorted(SUPPORTED_EXTS))}（Excel / CSV / Word / PDF），单次最多 **{MAX_ROWS}** 行。\n'
+            f'- **支持格式**：{", ".join(sorted(SUPPORTED_EXTS))}（Excel / CSV / Word / PDF），单次最多 **{MAX_ROWS}** 行、**{MAX_FILE_BYTES // (1024 * 1024)} MB**。\n'
+            '- **CSV 兼容**：自动识别 UTF-8 / UTF-16 / GBK / GB18030 / Big5 等编码及逗号、分号、Tab、竖线分隔符。\n'
             '- **表格要求**：首行为列名（表头），特征列需为数值型（可含表头文字与缺失值，缺失行会自动剔除）。\n'
             '- **可选列**：名为“编号”的列可作为样本标识，“类别”或“标签”列可作为真实类别计算 P/R/F1。\n'
             '- **多表切换**：若 Excel 含多个工作表，或 Word / PDF 含多张表格，可提取后自由切换。\n'
@@ -184,8 +185,12 @@ if data_source == '上传文件':
         )
         st.stop()
 
-    try:                                        # 调用缓存解析函数，捕获所有解析异常避免暴露 Traceback
-        tables = parse_uploaded_file(uploaded.getvalue(), uploaded.name)
+    file_bytes = uploaded.getvalue()
+    if len(file_bytes) > MAX_FILE_BYTES:            # 上传入口前置拦截超大文件
+        st.error(f'文件解析失败：文件大小超过上限 {MAX_FILE_BYTES // (1024 * 1024)} MB，请精简数据后再上传')
+        st.stop()
+    try:                                            # 调用缓存解析函数，捕获所有解析异常避免暴露 Traceback
+        tables = parse_uploaded_file(file_bytes, uploaded.name)
     except Exception as exc:
         st.error(f'文件解析失败：{exc}')
         st.stop()

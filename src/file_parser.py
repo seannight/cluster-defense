@@ -3,6 +3,7 @@
 支持 Excel(.xlsx/.xlsm)、CSV、Word(.docx) 与 PDF(.pdf) 表格提取，
 统一清洗表头与单元格，并将用户选定的列转换为纯数值特征矩阵供算法层使用。
 """
+import csv                                             # CSV 分隔符自动嗅探
 import io                                             # 内存字节流读写
 import re                                             # PDF 文本兜底分隔符匹配
 from pathlib import Path                              # 文件后缀解析
@@ -11,12 +12,27 @@ import docx                                           # Word 文档表格读取
 import numpy as np                                    # 数值数组处理
 import pandas as pd                                   # 表格数据结构与解析
 import pdfplumber                                     # PDF 表格线识别与文本提取
+from charset_normalizer import from_bytes             # 统计模型辅助识别 CSV 字符编码
 
 from data_loader import standardize                   # 复用 Z-score 标准化
 
 SUPPORTED_EXTS = {'.xlsx', '.xlsm', '.csv', '.docx', '.pdf'}  # 允许上传的文件后缀集合
 MAX_ROWS = 1000                                       # 单次聚类允许的最大样本行数
+MAX_FILE_BYTES = 30 * 1024 * 1024                     # 上传文件体积上限 30 MB
 _NUMERIC_MIN_RATIO = 0.8                              # 非空单元格至少 80% 可转数值才将整列转为 float
+
+# CSV 常见编码 BOM（注意 UTF-32LE 的 FF FE 00 00 必须排在 UTF-16LE 的 FF FE 之前）
+_CSV_BOMS = (
+    (b'\xef\xbb\xbf', 'utf-8-sig'),
+    (b'\xff\xfe\x00\x00', 'utf-32-le'),
+    (b'\x00\x00\xfe\xff', 'utf-32-be'),
+    (b'\xff\xfe', 'utf-16-le'),
+    (b'\xfe\xff', 'utf-16-be'),
+)
+# 严格解码失败时的候选编码优先级：简体中文（GB18030 含 GBK 全集及四字节生僻字）优先于繁体/日韩/西欧
+_CSV_FALLBACK_ENCODINGS = ('gb18030', 'big5', 'cp932', 'euc_kr', 'cp949', 'cp1252', 'latin-1')
+_ZIP_MAGIC = b'PK\x03\x04'                            # xlsx / docx 等 ZIP 容器魔数
+_OLE2_MAGIC = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'     # 旧版 .xls / .doc 二进制容器魔数
 
 
 def _safe_to_numeric(series: pd.Series) -> pd.Series:
@@ -99,8 +115,8 @@ def _rows_to_dataframe(rows: list[list]) -> pd.DataFrame:
 
 
 def _parse_excel(file_bytes: bytes) -> list[pd.DataFrame]:
-    """解析 Excel 全部工作表，跳过完全为空的表。"""
-    sheets = pd.read_excel(io.BytesIO(file_bytes), sheet_name=None, dtype=object)  # 读取所有 sheet
+    """解析 Excel 全部工作表，跳过完全为空的表；仅读取前 MAX_ROWS + 1 行防止超大文件占用过多内存。"""
+    sheets = pd.read_excel(io.BytesIO(file_bytes), sheet_name=None, dtype=object, nrows=MAX_ROWS + 1)
     tables = []
     for df in sheets.values():                        # 遍历每个工作表
         cleaned = _clean_dataframe(df)
@@ -109,19 +125,106 @@ def _parse_excel(file_bytes: bytes) -> list[pd.DataFrame]:
     return tables
 
 
-def _parse_csv(file_bytes: bytes) -> list[pd.DataFrame]:
-    """依次尝试 utf-8-sig 与 gbk 解码 CSV 文本。"""
-    text = None
-    for encoding in ('utf-8-sig', 'gbk'):             # utf-8-sig 自动剥离 BOM
-        try:
-            text = file_bytes.decode(encoding)
-            break
-        except UnicodeDecodeError:
-            continue
-    if text is None:
-        raise ValueError('CSV 文件编码无法识别（已尝试 UTF-8 与 GBK），请转换为 UTF-8 编码后重试')
+def _decoded_text_score(text: str) -> float:
+    """评估解码文本的可读性得分：私用区字符、替换符与控制符为强负信号，文字与可打印字符为正信号。"""
+    sample = text[:20000]                             # 采样前 2 万字符即可判别编码，避免大文件全量逐字扫描
+    if not sample:
+        return -1.0
+    bad = good_word = ascii_ok = other = 0
+    for ch in sample:
+        code = ord(ch)
+        if code in (9, 10, 13):
+            ascii_ok += 1
+        elif (code == 0xFFFD or 0xE000 <= code <= 0xF8FF
+              or (code < 32) or 0xD800 <= code <= 0xDFFF):
+            bad += 1
+        elif 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF or 0x3040 <= code <= 0x30FF:
+            good_word += 1
+        elif 32 <= code < 127:
+            ascii_ok += 1
+        else:
+            other += 1
+    return (2.0 * good_word + ascii_ok + 0.3 * other - 20.0 * bad) / len(sample)
+
+
+def _decode_csv_text(file_bytes: bytes) -> str:
+    """自动识别 CSV 字节流编码：BOM → 无 BOM 的 UTF-16 空字节特征 → UTF-8 → 统计检测与候选编码评分。"""
+    for bom, encoding in _CSV_BOMS:
+        if file_bytes.startswith(bom):
+            try:
+                return file_bytes.decode(encoding)
+            except UnicodeDecodeError:
+                repaired = file_bytes.decode(encoding, errors='replace')
+                if repaired.count('�') / max(1, len(repaired.strip())) >= 0.05:
+                    raise ValueError('CSV 文件带有编码标记但内容不完整或已损坏，请重新导出为 UTF-8 编码后重试')
+                return repaired
+
+    head = file_bytes[:400]                           # 无 BOM 的 UTF-16LE/BE：ASCII 字符呈现隔字节 0x00 特征
+    if len(head) >= 20 and b'\x00' in head:
+        even_nulls = head[0::2].count(0) / max(1, len(head[0::2]))
+        odd_nulls = head[1::2].count(0) / max(1, len(head[1::2]))
+        if even_nulls < 0.05 and odd_nulls > 0.3:
+            return file_bytes.decode('utf-16-le', errors='replace')
+        if odd_nulls < 0.05 and even_nulls > 0.3:
+            return file_bytes.decode('utf-16-be', errors='replace')
+
     try:
-        df = pd.read_csv(io.StringIO(text), dtype=object)  # 全部按 object 读入以保留原始精度
+        return file_bytes.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        # 仅在文件末尾出现截断坏字节时，保留前文 UTF-8 结构做容错替换，避免被误判成 GBK 乱码
+        if exc.start > 0 and exc.start >= max(0, len(file_bytes) - 16):
+            prefix = file_bytes[:exc.start].decode('utf-8')
+            if any(ord(ch) > 127 for ch in prefix):
+                return file_bytes.decode('utf-8', errors='replace')
+
+    candidates: list[str] = list(_CSV_FALLBACK_ENCODINGS)  # 常用编码优先（同分时避免 cp1250 等冷门编码抢先匹配）
+    for match in from_bytes(file_bytes):              # 统计模型候选作为补充（能准确区分纯 Big5 / GB18030 等）
+        if match.encoding and match.encoding not in candidates:
+            candidates.append(match.encoding)
+
+    best_text, best_score = None, 0.0                 # 得分需大于 0，防止 latin-1 把任意二进制强行解码成乱码
+    for enc in candidates:
+        try:
+            decoded = file_bytes.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        score = _decoded_text_score(decoded)
+        if score > best_score:
+            best_text, best_score = decoded, score
+    if best_text is not None:
+        return best_text
+
+    raise ValueError('CSV 文件编码无法识别或内容已损坏，请使用 Excel/WPS 另存为“CSV UTF-8”格式后重试')
+
+
+def _sniff_csv_sep(text: str) -> str:
+    """自动识别逗号、分号、Tab 或竖线分隔符，无法判断时回退为逗号。"""
+    try:
+        return csv.Sniffer().sniff(text[:8192], delimiters=',;\t|').delimiter
+    except csv.Error:
+        return ','
+
+
+def _parse_csv(file_bytes: bytes) -> list[pd.DataFrame]:
+    """解析 CSV：自动识别编码与分隔符，兼容被误改名为 .csv 的 Excel 文件或网页导出的 HTML 表格。"""
+    if file_bytes.startswith(_ZIP_MAGIC):             # 用户将 .xlsx 重命名成了 .csv
+        return _parse_excel(file_bytes)
+    if file_bytes.startswith(_OLE2_MAGIC):            # 旧版 .xls 二进制格式（需 xlrd，提示转换更清晰）
+        raise ValueError('检测到该文件实际为旧版 Excel（.xls）二进制格式，请用 Excel/WPS 另存为 .xlsx 或 .csv 后重试')
+    text = _decode_csv_text(file_bytes)
+    if '<table' in text[:4000].lower():               # 部分业务系统导出的 .csv 实为 HTML 表格
+        try:
+            html_tables = pd.read_html(io.StringIO(text))
+            tables = [_clean_dataframe(t) for t in html_tables]
+            tables = [t for t in tables if not t.empty]
+            if tables:
+                return tables
+        except ValueError:                            # 非标准 HTML 时按普通 CSV 继续解析
+            pass
+    try:
+        df = pd.read_csv(                             # 全部按 object 读入以保留原始精度，限制最大读取行数
+            io.StringIO(text), dtype=object, sep=_sniff_csv_sep(text), nrows=MAX_ROWS + 1
+        )
     except pd.errors.EmptyDataError as exc:
         raise ValueError('CSV 文件内容为空，无法解析表格') from exc
     return [_clean_dataframe(df)]
@@ -210,6 +313,8 @@ def extract_tables(file_bytes: bytes, filename: str) -> list[pd.DataFrame]:
     """从上传文件字节流中提取所有表格，返回清洗后的 DataFrame 列表。"""
     if not isinstance(file_bytes, (bytes, bytearray)) or len(file_bytes) == 0:
         raise ValueError('文件内容为空，无法解析表格')
+    if len(file_bytes) > MAX_FILE_BYTES:              # 防止超大文件占满云端容器内存
+        raise ValueError(f'文件大小超过上限 {MAX_FILE_BYTES // (1024 * 1024)} MB，请精简数据后再上传')
     ext = Path(filename or '').suffix.lower()         # 统一转为小写后缀
     if ext not in SUPPORTED_EXTS:                     # 不支持的格式直接拒绝
         raise ValueError(f'不支持的文件格式 "{ext or filename}"，仅支持：{sorted(SUPPORTED_EXTS)}')
@@ -228,7 +333,7 @@ def extract_tables(file_bytes: bytes, filename: str) -> list[pd.DataFrame]:
         raise ValueError(f'文件 "{filename}" 已损坏或格式无法解析：{exc}') from exc
     if not tables:                                    # 未提取到任何有效表格
         if ext == '.pdf':
-            raise ValueError('未能从 PDF 文件中提取到表格或规则分隔的文本数据')
+            raise ValueError('未能从 PDF 文件中提取到表格或规则分隔的文本数据（若为扫描版图片 PDF，请先转换为可编辑表格或 Excel）')
         raise ValueError(f'文件 "{filename}" 中未找到有效表格数据')
     return tables
 

@@ -107,6 +107,15 @@ def main() -> None:
         assert m.get('P（对齐）') not in (None, '—'), f'线上 Iris PDF 标签指标异常: {m}'
         print(f'[PASS] 线上上传 Iris 含类别 PDF: {m}')
 
+        for csv_name in ['西瓜数据集4.0_UTF16.csv', '西瓜数据集4.0_Big5.csv', '西瓜数据集4.0_分号分隔.csv']:
+            upload_file(page, app, csv_name)
+            assert_no_crash(app, f'线上上传 {csv_name}')
+            assert '当前数据表共 30 行 × 3 列' in app.locator('main').inner_text(), f'{csv_name} 行列数不符'
+            m = metric_values(app)
+            assert m.get('P（对齐）') == '1.000', f'线上 {csv_name} K-means 指标异常: {m}'
+            page.screenshot(path=str(FIGURES / f'live_csv_{csv_name}.png'), full_page=True)
+            print(f'[PASS] 线上上传 {csv_name}: {m}')
+
         upload_file(page, app, '异常_纯文字.pdf')
         app.get_by_text('未能从 PDF 文件中提取到表格或规则分隔的文本数据').first.wait_for(timeout=10000)
         assert_no_crash(app, '线上纯文字 PDF 异常提示')
